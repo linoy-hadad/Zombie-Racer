@@ -43,7 +43,7 @@
             <div>Up Arrow - Move Forward</div>
             <div>Left Arrow - Move Left</div>
             <div>Right Arrow - Move Right</div>
-            <div>Space - Shoot Rocket</div>
+            <div>Space - Jump</div>
             <div class="mt-2 text-red-300">Stop at red lights</div>
         </div>
         <button id="pauseBtn" class="bg-black/50 backdrop-blur-sm rounded-lg px-5 py-3 text-white font-semibold hover:bg-black/65 transition-colors">
@@ -100,14 +100,17 @@
         let carHeading = 0;
         let currentSpeed = 0;
         let steeringAmount = 0;
-        let platforms = [], roadSegments = [], trafficLights = [], zombies = [], rockets = [], spaceshipCollectors = [];
+        let roadSegments = [], trafficLights = [], zombies = [], spaceshipCollectors = [];
         let trafficLightTextures = {};
-        let zombieTexture, rocketTexture, spaceshipTexture;
+        let zombieTexture, spaceshipTexture;
         let nextTrafficLightZ = 0;
         let nextZombieZ = 0;
         let nextSpaceshipZ = 0;
         let previousCarZ = 0;
         let shieldTimer = 0;
+        let verticalVelocity = 0;
+        let isGrounded = true;
+        let jumpQueued = false;
         let score = 0;
         let gameStarted = false, gameOver = false, gamePaused = false;
         let keys = {};
@@ -115,11 +118,11 @@
         let carSprite, carGlow;
         const laneChangeSpeed = 12;
         const brakeStrength = 38;
-        const acceleration = 22;
+        const acceleration = 40;
         const steeringSpeed = 1.9;
         const steeringResponse = 5.4;
         const coastingDrag = 14;
-        const maxForwardSpeed = 24;
+        const maxForwardSpeed = 32;
         const carRideHeight = 0.7;
         const roadWidth = 28;
         const roadLength = 180;
@@ -131,13 +134,18 @@
         const trafficLightGapMax = 90;
         const stopSpeedLimit = 1.2;
         const redLightFailBuffer = 5.5;
+        const gravity = 42;
+        const jumpVelocity = 17;
+        const gapChance = 0.35;
+        const gapLengthMin = 11;
+        const gapLengthMax = 18;
+        const gapSafeBuffer = 9;
         const zombieCount = 6;
         const zombieGapMin = 42;
         const zombieGapMax = 75;
-        const rocketSpeed = 48;
-        const spaceshipCollectorCount = 4;
-        const spaceshipGapMin = 95;
-        const spaceshipGapMax = 180;
+        const spaceshipCollectorCount = 3;
+        const spaceshipGapMin = 135;
+        const spaceshipGapMax = 240;
         const spaceshipModeDuration = 5;
         const spaceshipBlinkDuration = 1;
         const spaceshipCruiseSpeed = 34;
@@ -206,7 +214,7 @@
                     return;
                 }
                 if (e.code === 'Space' && gameStarted && !gameOver && !gamePaused && !e.repeat) {
-                    fireRocket();
+                    jumpQueued = true;
                 }
             });
             window.addEventListener('keyup', (e) => keys[e.code] = false);
@@ -229,10 +237,8 @@
             trafficLightTextures.red.encoding = THREE.sRGBEncoding;
             trafficLightTextures.green.encoding = THREE.sRGBEncoding;
             zombieTexture = textureLoader.load('assets/zombies.png');
-            rocketTexture = textureLoader.load('assets/rocket.png');
             spaceshipTexture = textureLoader.load('assets/spaceship.png');
             zombieTexture.encoding = THREE.sRGBEncoding;
-            rocketTexture.encoding = THREE.sRGBEncoding;
             spaceshipTexture.encoding = THREE.sRGBEncoding;
 
             ball = new THREE.Group();
@@ -378,16 +384,14 @@
         }
 
         function createCourse() {
-            platforms = [];
             roadSegments = [];
             trafficLights = [];
             zombies = [];
-            rockets = [];
             spaceshipCollectors = [];
 
             for (let i = 0; i < roadSegmentCount; i++) {
                 const segmentCenterZ = roadCenterZ - i * roadLength;
-                createRoadSegment(segmentCenterZ);
+                createRoadSegment(segmentCenterZ, i > 0 && Math.random() < gapChance);
             }
 
             for (let i = 0; i < 8; i++) {
@@ -412,25 +416,54 @@
             }
         }
 
-        function createRoadSegment(centerZ) {
-            const segment = new THREE.Group();
-            segment.position.set(0, 0, centerZ);
-
-            const platform = new THREE.Mesh(
-                new THREE.BoxGeometry(roadWidth, 1, roadLength),
+        function createRoadSurface(width, depth, z, color = 0x1c212c) {
+            const surface = new THREE.Mesh(
+                new THREE.BoxGeometry(width, 1, depth),
                 new THREE.MeshStandardMaterial({
-                    color: 0x1c212c,
+                    color,
                     metalness: 0.2,
                     roughness: 0.82
                 })
             );
-            platform.receiveShadow = true;
-            platform.castShadow = true;
-            segment.add(platform);
-            platforms.push({
-                mesh: platform,
-                box: new THREE.Box3().setFromObject(platform)
-            });
+            surface.position.set(0, 0, z);
+            surface.receiveShadow = true;
+            surface.castShadow = true;
+            return surface;
+        }
+
+        function buildRoadSegment(segmentData, makeBroken) {
+            segmentData.group.clear();
+            segmentData.isBroken = makeBroken;
+            segmentData.gapStart = null;
+            segmentData.gapEnd = null;
+
+            if (makeBroken) {
+                const gapLength = THREE.MathUtils.randFloat(gapLengthMin, gapLengthMax);
+                const gapCenter = THREE.MathUtils.randFloat(-roadLength * 0.12, roadLength * 0.12);
+                const gapStart = gapCenter - gapLength / 2;
+                const gapEnd = gapCenter + gapLength / 2;
+                const frontLength = roadLength / 2 - gapEnd;
+                const backLength = gapStart + roadLength / 2;
+
+                if (frontLength > 0.5) {
+                    const frontRoad = createRoadSurface(roadWidth, frontLength, gapEnd + frontLength / 2);
+                    segmentData.group.add(frontRoad);
+                }
+
+                if (backLength > 0.5) {
+                    const backRoad = createRoadSurface(roadWidth, backLength, gapStart - backLength / 2);
+                    segmentData.group.add(backRoad);
+                }
+
+                const warningColor = 0xff6b45;
+                segmentData.group.add(createRoadMarking(0, 0.55, gapStart - 1.2, warningColor, roadWidth - 2.4, 0.1, 1.4));
+                segmentData.group.add(createRoadMarking(0, 0.55, gapEnd + 1.2, warningColor, roadWidth - 2.4, 0.1, 1.4));
+
+                segmentData.gapStart = gapStart;
+                segmentData.gapEnd = gapEnd;
+            } else {
+                segmentData.group.add(createRoadSurface(roadWidth, roadLength, 0));
+            }
 
             const shoulderMaterial = new THREE.MeshStandardMaterial({
                 color: 0x0e1117,
@@ -440,25 +473,32 @@
 
             const leftShoulder = new THREE.Mesh(new THREE.BoxGeometry(6, 0.4, roadLength), shoulderMaterial);
             leftShoulder.position.set(-(roadWidth / 2 + 4), -0.3, 0);
-            segment.add(leftShoulder);
+            segmentData.group.add(leftShoulder);
 
             const rightShoulder = new THREE.Mesh(new THREE.BoxGeometry(6, 0.4, roadLength), shoulderMaterial);
             rightShoulder.position.set(roadWidth / 2 + 4, -0.3, 0);
-            segment.add(rightShoulder);
+            segmentData.group.add(rightShoulder);
 
             for (let localZ = -roadLength / 2 + 10; localZ < roadLength / 2; localZ += 16) {
-                segment.add(createRoadMarking(0, 0.55, localZ, 0xfff3a6, 0.55, 0.08, 8));
-                segment.add(createRoadMarking(-roadWidth / 2 + 1.25, 0.55, localZ, 0x7deaff, 0.25, 0.08, 5));
-                segment.add(createRoadMarking(roadWidth / 2 - 1.25, 0.55, localZ, 0x7deaff, 0.25, 0.08, 5));
+                if (makeBroken && localZ > segmentData.gapStart - 6 && localZ < segmentData.gapEnd + 6) continue;
+                segmentData.group.add(createRoadMarking(0, 0.55, localZ, 0xfff3a6, 0.55, 0.08, 8));
+                segmentData.group.add(createRoadMarking(-roadWidth / 2 + 1.25, 0.55, localZ, 0x7deaff, 0.25, 0.08, 5));
+                segmentData.group.add(createRoadMarking(roadWidth / 2 - 1.25, 0.55, localZ, 0x7deaff, 0.25, 0.08, 5));
             }
 
             for (let localZ = -roadLength / 2 + 12; localZ < roadLength / 2 - 12; localZ += 22) {
-                segment.add(createRoadBeacon(-roadWidth / 2 - 2.5, 0.4, localZ));
-                segment.add(createRoadBeacon(roadWidth / 2 + 2.5, 0.4, localZ));
+                segmentData.group.add(createRoadBeacon(-roadWidth / 2 - 2.5, 0.4, localZ));
+                segmentData.group.add(createRoadBeacon(roadWidth / 2 + 2.5, 0.4, localZ));
             }
+        }
 
+        function createRoadSegment(centerZ, makeBroken) {
+            const segment = new THREE.Group();
+            segment.position.set(0, 0, centerZ);
+            const segmentData = { group: segment, isBroken: false, gapStart: null, gapEnd: null };
+            buildRoadSegment(segmentData, makeBroken);
             scene.add(segment);
-            roadSegments.push(segment);
+            roadSegments.push(segmentData);
         }
 
         function createRoadMarking(x, y, z, color, width, height, depth) {
@@ -570,23 +610,52 @@
         }
 
         function spawnTrafficLight() {
-            createTrafficLight(getNextTrafficLightZ());
+            createTrafficLight(findSafeRoadZ(() => getNextTrafficLightZ(), gapSafeBuffer));
         }
 
         function recycleTrafficLight(light) {
-            light.z = getNextTrafficLightZ();
+            light.z = findSafeRoadZ(() => getNextTrafficLightZ(), gapSafeBuffer);
             light.group.position.z = light.z;
             setTrafficLightState(light, Math.random() < 0.4);
         }
 
         function updateRoadSegments() {
-            let farthestAhead = Math.min(...roadSegments.map((segment) => segment.position.z));
+            let farthestAhead = Math.min(...roadSegments.map((segment) => segment.group.position.z));
             roadSegments.forEach((segment) => {
-                if (ball.position.z < segment.position.z - roadLength / 2 - 40) {
-                    segment.position.z = farthestAhead - roadLength;
-                    farthestAhead = segment.position.z;
+                if (ball.position.z < segment.group.position.z - roadLength / 2 - 40) {
+                    segment.group.position.z = farthestAhead - roadLength;
+                    farthestAhead = segment.group.position.z;
+                    buildRoadSegment(segment, Math.random() < gapChance);
                 }
             });
+        }
+
+        function getRoadSegmentInfoAtZ(worldZ) {
+            for (const segment of roadSegments) {
+                const localZ = worldZ - segment.group.position.z;
+                if (localZ >= -roadLength / 2 && localZ <= roadLength / 2) {
+                    return { segment, localZ };
+                }
+            }
+            return null;
+        }
+
+        function isRoadPresentAt(worldZ, margin = 0) {
+            const info = getRoadSegmentInfoAtZ(worldZ);
+            if (!info) return false;
+            const { segment, localZ } = info;
+            if (!segment.isBroken) return true;
+            return !(localZ >= segment.gapStart - margin && localZ <= segment.gapEnd + margin);
+        }
+
+        function findSafeRoadZ(getCandidateZ, margin = 0) {
+            let attempts = 0;
+            let candidateZ = getCandidateZ();
+            while (attempts < 20 && !isRoadPresentAt(candidateZ, margin)) {
+                candidateZ = getCandidateZ();
+                attempts++;
+            }
+            return candidateZ;
         }
 
         function createSpaceshipCollector(zPosition) {
@@ -702,11 +771,11 @@
         }
 
         function spawnSpaceshipCollector() {
-            createSpaceshipCollector(getNextSpaceshipZ());
+            createSpaceshipCollector(findSafeRoadZ(() => getNextSpaceshipZ(), 6));
         }
 
         function recycleSpaceshipCollector(collector) {
-            collector.z = getNextSpaceshipZ();
+            collector.z = findSafeRoadZ(() => getNextSpaceshipZ(), 6);
             collector.group.position.set(THREE.MathUtils.randFloatSpread(roadWidth - 12), 1.1, collector.z);
             collector.active = true;
             collector.group.visible = true;
@@ -766,18 +835,102 @@
             const baseX = THREE.MathUtils.randFloatSpread(roadWidth - 12);
             group.position.set(baseX, 0.85, zPosition);
 
+            const bodyMaterial = new THREE.MeshStandardMaterial({
+                color: 0x171616,
+                emissive: 0x190909,
+                emissiveIntensity: 0.16,
+                metalness: 0.05,
+                roughness: 0.96
+            });
+
+            const spine = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.42, 0.34, 3.45, 10),
+                bodyMaterial
+            );
+            spine.position.set(0, 2.05, -0.55);
+            spine.castShadow = true;
+            group.add(spine);
+
+            const ribColumn = new THREE.Mesh(
+                new THREE.BoxGeometry(1.15, 2.4, 0.55),
+                bodyMaterial
+            );
+            ribColumn.position.set(0, 2.1, -0.38);
+            ribColumn.castShadow = true;
+            group.add(ribColumn);
+
+            const pelvis = new THREE.Mesh(
+                new THREE.BoxGeometry(1.35, 0.85, 0.5),
+                bodyMaterial
+            );
+            pelvis.position.set(0, 0.98, -0.38);
+            pelvis.castShadow = true;
+            group.add(pelvis);
+
+            const shoulderLeft = new THREE.Mesh(
+                new THREE.SphereGeometry(0.45, 12, 12),
+                bodyMaterial
+            );
+            shoulderLeft.position.set(-1.45, 2.78, -0.18);
+            shoulderLeft.castShadow = true;
+            group.add(shoulderLeft);
+
+            const shoulderRight = shoulderLeft.clone();
+            shoulderRight.position.x = 1.45;
+            group.add(shoulderRight);
+
+            const ribShadow = new THREE.Mesh(
+                new THREE.PlaneGeometry(2.2, 2.7),
+                new THREE.MeshBasicMaterial({
+                    color: 0x000000,
+                    transparent: true,
+                    opacity: 0.12
+                })
+            );
+            ribShadow.position.set(0, 2.1, -1.02);
+            group.add(ribShadow);
+
             const sprite = new THREE.Mesh(
                 new THREE.PlaneGeometry(8.5, 4.4),
                 new THREE.MeshStandardMaterial({
                     map: zombieTexture,
+                    color: 0xd6d0c8,
+                    emissive: 0x2a120d,
+                    emissiveIntensity: 0.22,
                     transparent: true,
                     alphaTest: 0.08,
                     side: THREE.DoubleSide
                 })
             );
             sprite.position.y = 2.1;
+            sprite.position.z = 0.12;
             sprite.castShadow = true;
             group.add(sprite);
+
+            const eyeGlowLeft = new THREE.PointLight(0xff3d2e, 0.9, 6);
+            eyeGlowLeft.position.set(-1.2, 3.05, 0.55);
+            group.add(eyeGlowLeft);
+
+            const eyeGlowRight = new THREE.PointLight(0xff3d2e, 0.9, 6);
+            eyeGlowRight.position.set(1.2, 3.0, 0.55);
+            group.add(eyeGlowRight);
+
+            const underGlow = new THREE.PointLight(0x661a14, 0.45, 10);
+            underGlow.position.set(0, 0.8, 0.2);
+            group.add(underGlow);
+
+            const shadow = new THREE.Mesh(
+                new THREE.CircleGeometry(2.1, 28),
+                new THREE.MeshBasicMaterial({
+                    color: 0x000000,
+                    transparent: true,
+                    opacity: 0.24
+                })
+            );
+            shadow.rotation.x = -Math.PI / 2;
+            shadow.position.set(0, 0.04, 0.15);
+            shadow.scale.set(1.2, 0.72, 1);
+            group.add(shadow);
 
             const hitbox = new THREE.Mesh(
                 new THREE.BoxGeometry(7.2, 4.1, 1.6),
@@ -806,11 +959,11 @@
         }
 
         function spawnZombie() {
-            createZombie(getNextZombieZ());
+            createZombie(findSafeRoadZ(() => getNextZombieZ(), 7));
         }
 
         function recycleZombie(zombie) {
-            zombie.z = getNextZombieZ();
+            zombie.z = findSafeRoadZ(() => getNextZombieZ(), 7);
             zombie.baseX = THREE.MathUtils.randFloatSpread(roadWidth - 12);
             zombie.group.position.set(zombie.baseX, 0.85, zombie.z);
             zombie.active = true;
@@ -819,72 +972,6 @@
             zombie.moveRange = THREE.MathUtils.randFloat(movingZombieRangeMin, movingZombieRangeMax);
             zombie.moveSpeed = THREE.MathUtils.randFloat(movingZombieSpeedMin, movingZombieSpeedMax);
             zombie.movePhase = Math.random() * Math.PI * 2;
-        }
-
-        function fireRocket() {
-            const rocket = new THREE.Mesh(
-                new THREE.PlaneGeometry(1.8, 0.9),
-                new THREE.MeshStandardMaterial({
-                    map: rocketTexture,
-                    transparent: true,
-                    alphaTest: 0.08,
-                    side: THREE.DoubleSide,
-                    emissive: 0xff8c4d,
-                    emissiveIntensity: 0.25
-                })
-            );
-            rocket.position.copy(ball.position);
-            rocket.position.y += 1.45;
-
-            const heading = new THREE.Vector3(Math.sin(carHeading), 0, -Math.cos(carHeading)).normalize();
-            rocket.position.add(heading.clone().multiplyScalar(3.4));
-            rocket.rotation.y = -carHeading;
-            scene.add(rocket);
-
-            rockets.push({
-                mesh: rocket,
-                direction: heading,
-                box: new THREE.Box3(),
-                life: 4
-            });
-        }
-
-        function removeRocket(index) {
-            scene.remove(rockets[index].mesh);
-            rockets.splice(index, 1);
-        }
-
-        function updateRockets(delta) {
-            for (let i = rockets.length - 1; i >= 0; i--) {
-                const rocket = rockets[i];
-                rocket.mesh.position.add(rocket.direction.clone().multiplyScalar(rocketSpeed * delta));
-                rocket.life -= delta;
-
-                if (rocket.life <= 0 || rocket.mesh.position.z < ball.position.z - roadLength * 2) {
-                    removeRocket(i);
-                    continue;
-                }
-
-                rocket.box.setFromObject(rocket.mesh);
-                let hitZombie = false;
-
-                for (const zombie of zombies) {
-                    if (!zombie.active) continue;
-                    zombie.box.setFromObject(zombie.hitbox);
-                    if (rocket.box.intersectsBox(zombie.box)) {
-                        zombie.active = false;
-                        zombie.group.visible = false;
-                        score += 250;
-                        updateUI();
-                        hitZombie = true;
-                        break;
-                    }
-                }
-
-                if (hitZombie) {
-                    removeRocket(i);
-                }
-            }
         }
 
         function updateZombies(delta) {
@@ -927,7 +1014,8 @@
 
         function resetRoadWorld() {
             roadSegments.forEach((segment, index) => {
-                segment.position.z = roadCenterZ - index * roadLength;
+                segment.group.position.z = roadCenterZ - index * roadLength;
+                buildRoadSegment(segment, index > 0 && Math.random() < gapChance);
             });
 
             nextTrafficLightZ = roadStartZ - 180;
@@ -944,11 +1032,6 @@
             spaceshipCollectors.forEach((collector) => {
                 recycleSpaceshipCollector(collector);
             });
-
-            rockets.forEach((rocket) => {
-                scene.remove(rocket.mesh);
-            });
-            rockets = [];
             shieldTimer = 0;
             setShieldMode(false);
         }
@@ -1180,40 +1263,18 @@
             steeringAmount = 0;
             previousCarZ = positionZ;
             shieldTimer = 0;
+            verticalVelocity = 0;
+            isGrounded = true;
+            jumpQueued = false;
             setShieldMode(false);
             ball.rotation.set(0, carHeading, 0);
         }
 
         function getTrackSupportHeight() {
-            const footprint = new THREE.Box3().setFromObject(ballHitbox);
-            let supportHeight = null;
-
-            platforms.forEach((platform) => {
-                platform.box.setFromObject(platform.mesh);
-                const overlapsX = footprint.max.x > platform.box.min.x && footprint.min.x < platform.box.max.x;
-                const overlapsZ = footprint.max.z > platform.box.min.z && footprint.min.z < platform.box.max.z;
-
-                if (overlapsX && overlapsZ) {
-                    const top = platform.box.max.y;
-                    if (supportHeight === null || top > supportHeight) {
-                        supportHeight = top;
-                    }
-                }
-            });
-
-            return supportHeight;
+            return isRoadPresentAt(ball.position.z, 1.6) ? 0.5 : null;
         }
 
         function restartGame() {
-            score = 0;
-            gameOver = false;
-            gameStarted = true;
-            gamePaused = false;
-
-            resetRoadWorld();
-            resetCar(roadStartZ);
-            clock.getDelta();
-
             document.getElementById('startScreen').classList.add('hidden');
             document.getElementById('gameOverScreen').classList.add('hidden');
             document.getElementById('gameOverScreen').style.display = 'none';
@@ -1222,6 +1283,19 @@
             document.getElementById('pauseScreen').classList.add('hidden');
             document.getElementById('pauseScreen').style.display = 'none';
             document.getElementById('pauseBtn').textContent = 'Pause';
+            document.getElementById('finalScore').textContent = '0';
+            document.getElementById('winScore').textContent = '0';
+            document.getElementById('distance').textContent = '0';
+
+            score = 0;
+            gameOver = false;
+            gameStarted = true;
+            gamePaused = false;
+            keys = {};
+
+            resetRoadWorld();
+            resetCar(roadStartZ);
+            clock.getDelta();
             document.getElementById('bgVideo').play().catch(() => {});
 
             updateUI();
@@ -1318,6 +1392,15 @@
 
             currentSpeed = THREE.MathUtils.clamp(currentSpeed, 0, maxForwardSpeed);
 
+            if (jumpQueued && isGrounded) {
+                verticalVelocity = jumpVelocity;
+                isGrounded = false;
+            }
+            jumpQueued = false;
+
+            verticalVelocity -= gravity * delta;
+            ball.position.y += verticalVelocity * delta;
+
             const steeringInput = (keys['ArrowRight'] ? 1 : 0) - (keys['ArrowLeft'] ? 1 : 0);
             steeringAmount += (steeringInput - steeringAmount) * Math.min(1, steeringResponse * delta);
 
@@ -1341,17 +1424,22 @@
             updateRoadSegments();
 
             const supportHeight = getTrackSupportHeight();
-            if (supportHeight === null) {
+            if (supportHeight !== null && ball.position.y <= supportHeight + carRideHeight && verticalVelocity <= 0) {
+                ball.position.y = supportHeight + carRideHeight;
+                verticalVelocity = 0;
+                isGrounded = true;
+            } else {
+                isGrounded = false;
+            }
+
+            if (ball.position.y < -8) {
                 showGameOver();
                 return;
             }
 
-            ball.position.y = supportHeight + carRideHeight;
-
             updateTrafficLights(delta);
             if (gameOver) return;
 
-            updateRockets(delta);
             updateZombies(delta);
             updateSpaceshipCollectors(delta);
             if (gameOver) return;
