@@ -37,17 +37,18 @@
     <div id="ui" class="fixed top-0 left-0 w-full p-4 flex justify-between items-start z-10">
         <div class="bg-black/50 backdrop-blur-sm rounded-lg p-4 text-white">
             <div class="text-lg font-bold">Score: <span id="score">0</span></div>
-            <div class="text-sm text-gray-300">Lives: <span id="lives">3</span></div>
         </div>
         <div class="bg-black/50 backdrop-blur-sm rounded-lg p-4 text-white text-sm">
             <div class="font-bold mb-1">Controls</div>
-            <div>Up Arrow - Speed Boost</div>
-            <div>Down Arrow - Shoot Rocket</div>
+            <div>Up Arrow - Move Forward</div>
             <div>Left Arrow - Move Left</div>
             <div>Right Arrow - Move Right</div>
-            <div>Space - Stop Car</div>
+            <div>Space - Shoot Rocket</div>
             <div class="mt-2 text-red-300">Stop at red lights</div>
         </div>
+        <button id="pauseBtn" class="bg-black/50 backdrop-blur-sm rounded-lg px-5 py-3 text-white font-semibold hover:bg-black/65 transition-colors">
+            Pause
+        </button>
     </div>
 
     <div id="startScreen" class="fixed inset-0 bg-black/80 flex items-center justify-center z-20">
@@ -82,31 +83,45 @@
         </div>
     </div>
 
+    <div id="pauseScreen" class="fixed inset-0 bg-black/70 hidden items-center justify-center z-20">
+        <div class="text-center text-white">
+            <h1 class="text-5xl font-bold mb-4 text-cyan-300">Paused</h1>
+            <p class="text-xl text-gray-300 mb-6">Press Resume to continue</p>
+            <button id="resumeBtn" class="px-8 py-4 bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full text-xl font-bold hover:scale-105 transition-transform">
+                Resume
+            </button>
+        </div>
+    </div>
+
     <script>
         // Game variables
         let scene, camera, renderer;
         let ball, ballHitbox, ballVelocity = new THREE.Vector3();
         let carHeading = 0;
         let currentSpeed = 0;
-        let platforms = [], roadSegments = [], trafficLights = [], zombies = [], rockets = [];
+        let steeringAmount = 0;
+        let platforms = [], roadSegments = [], trafficLights = [], zombies = [], rockets = [], spaceshipCollectors = [];
         let trafficLightTextures = {};
-        let zombieTexture, rocketTexture;
+        let zombieTexture, rocketTexture, spaceshipTexture;
         let nextTrafficLightZ = 0;
         let nextZombieZ = 0;
+        let nextSpaceshipZ = 0;
         let previousCarZ = 0;
-        let score = 0, lives = 3;
-        let gameStarted = false, gameOver = false;
+        let shieldTimer = 0;
+        let score = 0;
+        let gameStarted = false, gameOver = false, gamePaused = false;
         let keys = {};
         let clock = new THREE.Clock();
+        let carSprite, carGlow;
         const laneChangeSpeed = 12;
         const brakeStrength = 38;
-        const cruiseSpeed = 18;
-        const autoAcceleration = 20;
-        const boostAcceleration = 18;
+        const acceleration = 22;
         const steeringSpeed = 1.9;
+        const steeringResponse = 5.4;
+        const coastingDrag = 14;
         const maxForwardSpeed = 24;
         const carRideHeight = 0.7;
-        const roadWidth = 24;
+        const roadWidth = 28;
         const roadLength = 180;
         const roadStartZ = 110;
         const roadCenterZ = roadStartZ - roadLength / 2 + 20;
@@ -114,11 +129,20 @@
         const trafficLightCount = 5;
         const trafficLightGapMin = 50;
         const trafficLightGapMax = 90;
-        const stopSpeedLimit = 3;
+        const stopSpeedLimit = 1.2;
+        const redLightFailBuffer = 5.5;
         const zombieCount = 6;
         const zombieGapMin = 42;
         const zombieGapMax = 75;
         const rocketSpeed = 48;
+        const spaceshipCollectorCount = 4;
+        const spaceshipGapMin = 95;
+        const spaceshipGapMax = 180;
+        const spaceshipModeDuration = 5;
+        const spaceshipBlinkDuration = 1;
+        const spaceshipCruiseSpeed = 34;
+        const spaceshipAcceleration = 34;
+        const spaceshipGlowIntensity = 2.8;
         const movingZombieChance = 0.45;
         const movingZombieRangeMin = 2.5;
         const movingZombieRangeMax = 6;
@@ -176,8 +200,12 @@
             window.addEventListener('resize', onWindowResize);
             window.addEventListener('keydown', (e) => {
                 keys[e.code] = true;
-                if (e.code === 'Space' || e.code === 'ArrowDown') e.preventDefault();
-                if (e.code === 'ArrowDown' && gameStarted && !gameOver && !e.repeat) {
+                if (e.code === 'Space' || e.code === 'ArrowUp') e.preventDefault();
+                if (e.code === 'Space' && gamePaused && !e.repeat) {
+                    togglePause();
+                    return;
+                }
+                if (e.code === 'Space' && gameStarted && !gameOver && !gamePaused && !e.repeat) {
                     fireRocket();
                 }
             });
@@ -186,6 +214,8 @@
             document.getElementById('startBtn').addEventListener('click', startGame);
             document.getElementById('restartBtn').addEventListener('click', restartGame);
             document.getElementById('playAgainBtn').addEventListener('click', restartGame);
+            document.getElementById('pauseBtn').addEventListener('click', togglePause);
+            document.getElementById('resumeBtn').addEventListener('click', togglePause);
 
             animate();
         }
@@ -200,13 +230,112 @@
             trafficLightTextures.green.encoding = THREE.sRGBEncoding;
             zombieTexture = textureLoader.load('assets/zombies.png');
             rocketTexture = textureLoader.load('assets/rocket.png');
+            spaceshipTexture = textureLoader.load('assets/spaceship.png');
             zombieTexture.encoding = THREE.sRGBEncoding;
             rocketTexture.encoding = THREE.sRGBEncoding;
+            spaceshipTexture.encoding = THREE.sRGBEncoding;
 
             ball = new THREE.Group();
             ball.position.set(0, 1.2, 0);
 
-            const carSprite = new THREE.Mesh(
+            const chassis = new THREE.Mesh(
+                new THREE.BoxGeometry(3.6, 0.9, 4.8),
+                new THREE.MeshStandardMaterial({
+                    color: 0x22251f,
+                    metalness: 0.72,
+                    roughness: 0.35
+                })
+            );
+            chassis.position.set(0, 0.9, -0.2);
+            chassis.castShadow = true;
+            chassis.receiveShadow = true;
+            ball.add(chassis);
+
+            const rearDeck = new THREE.Mesh(
+                new THREE.BoxGeometry(3.2, 0.35, 1.55),
+                new THREE.MeshStandardMaterial({
+                    color: 0x3f4738,
+                    metalness: 0.65,
+                    roughness: 0.28
+                })
+            );
+            rearDeck.position.set(0, 1.62, -1.45);
+            rearDeck.castShadow = true;
+            ball.add(rearDeck);
+
+            const diffuser = new THREE.Mesh(
+                new THREE.BoxGeometry(3.3, 0.42, 0.75),
+                new THREE.MeshStandardMaterial({
+                    color: 0x111111,
+                    metalness: 0.22,
+                    roughness: 0.75
+                })
+            );
+            diffuser.position.set(0, 0.55, -2.35);
+            diffuser.castShadow = true;
+            ball.add(diffuser);
+
+            const spoilerBar = new THREE.Mesh(
+                new THREE.BoxGeometry(3.95, 0.12, 0.22),
+                new THREE.MeshStandardMaterial({
+                    color: 0x101010,
+                    metalness: 0.45,
+                    roughness: 0.45
+                })
+            );
+            spoilerBar.position.set(0, 2.48, -2.18);
+            spoilerBar.castShadow = true;
+            ball.add(spoilerBar);
+
+            const spoilerStandLeft = new THREE.Mesh(
+                new THREE.BoxGeometry(0.12, 0.45, 0.12),
+                new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.4, roughness: 0.45 })
+            );
+            spoilerStandLeft.position.set(-1.45, 2.2, -2.06);
+            spoilerStandLeft.castShadow = true;
+            ball.add(spoilerStandLeft);
+
+            const spoilerStandRight = spoilerStandLeft.clone();
+            spoilerStandRight.position.x = 1.45;
+            ball.add(spoilerStandRight);
+
+            const wheelMaterial = new THREE.MeshStandardMaterial({
+                color: 0x0c0c0c,
+                metalness: 0.18,
+                roughness: 0.82
+            });
+            const wheelPositions = [
+                [-1.55, 0.62, 1.35],
+                [1.55, 0.62, 1.35],
+                [-1.55, 0.62, -1.45],
+                [1.55, 0.62, -1.45]
+            ];
+            wheelPositions.forEach(([x, y, z]) => {
+                const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.52, 18), wheelMaterial);
+                wheel.rotation.z = Math.PI / 2;
+                wheel.position.set(x, y, z);
+                wheel.castShadow = true;
+                ball.add(wheel);
+            });
+
+            const taillightMaterial = new THREE.MeshBasicMaterial({
+                color: 0xff5c43,
+                transparent: true,
+                opacity: 0.9
+            });
+            const taillightLeft = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.12, 0.08), taillightMaterial);
+            taillightLeft.position.set(-1.15, 1.45, -2.52);
+            ball.add(taillightLeft);
+
+            const taillightRight = taillightLeft.clone();
+            taillightRight.position.x = 1.15;
+            ball.add(taillightRight);
+
+            const exhaustGlow = new THREE.PointLight(0xff7b4d, 0.85, 12);
+            exhaustGlow.position.set(0, 1.15, -2.15);
+            ball.add(exhaustGlow);
+
+            carSprite = new THREE.Mesh(
                 new THREE.PlaneGeometry(4.8, 2.7),
                 new THREE.MeshStandardMaterial({
                     map: carTexture,
@@ -216,19 +345,25 @@
                 })
             );
             carSprite.position.y = 1.35;
+            carSprite.position.z = -2.58;
             carSprite.castShadow = true;
             ball.add(carSprite);
 
+            carGlow = new THREE.PointLight(0x7efbff, 0, 24);
+            carGlow.position.set(0, 1.8, -1.2);
+            ball.add(carGlow);
+
             const shadow = new THREE.Mesh(
-                new THREE.CircleGeometry(1.45, 24),
+                new THREE.CircleGeometry(2.25, 32),
                 new THREE.MeshBasicMaterial({
                     color: 0x000000,
                     transparent: true,
-                    opacity: 0.28
+                    opacity: 0.24
                 })
             );
             shadow.rotation.x = -Math.PI / 2;
             shadow.position.y = 0.05;
+            shadow.scale.set(1.15, 1.8, 1);
             ball.add(shadow);
 
             ballHitbox = new THREE.Mesh(
@@ -248,6 +383,7 @@
             trafficLights = [];
             zombies = [];
             rockets = [];
+            spaceshipCollectors = [];
 
             for (let i = 0; i < roadSegmentCount; i++) {
                 const segmentCenterZ = roadCenterZ - i * roadLength;
@@ -268,6 +404,11 @@
             nextZombieZ = roadStartZ - 95;
             for (let i = 0; i < zombieCount; i++) {
                 spawnZombie();
+            }
+
+            nextSpaceshipZ = roadStartZ - 240;
+            for (let i = 0; i < spaceshipCollectorCount; i++) {
+                spawnSpaceshipCollector();
             }
         }
 
@@ -370,6 +511,11 @@
             return nextZombieZ;
         }
 
+        function getNextSpaceshipZ() {
+            nextSpaceshipZ -= THREE.MathUtils.randFloat(spaceshipGapMin, spaceshipGapMax);
+            return nextSpaceshipZ;
+        }
+
         function setTrafficLightState(light, isRed) {
             light.isRed = isRed;
             light.sprite.material.map = isRed ? trafficLightTextures.red : trafficLightTextures.green;
@@ -443,9 +589,181 @@
             });
         }
 
+        function createSpaceshipCollector(zPosition) {
+            const group = new THREE.Group();
+            const x = THREE.MathUtils.randFloatSpread(roadWidth - 12);
+            group.position.set(x, 1.1, zPosition);
+
+            const hullMaterial = new THREE.MeshStandardMaterial({
+                color: 0xa7b5c3,
+                emissive: 0x294961,
+                emissiveIntensity: 0.35,
+                metalness: 0.88,
+                roughness: 0.22
+            });
+
+            const hullCore = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.05, 1.05, 3.6, 18),
+                hullMaterial
+            );
+            hullCore.rotation.z = Math.PI / 2;
+            hullCore.scale.set(1, 0.55, 0.78);
+            hullCore.position.set(0, 1.8, 0);
+            hullCore.castShadow = true;
+            group.add(hullCore);
+
+            const hullFront = new THREE.Mesh(
+                new THREE.SphereGeometry(1.06, 18, 14),
+                hullMaterial
+            );
+            hullFront.scale.set(0.72, 0.42, 0.78);
+            hullFront.position.set(1.78, 1.8, 0);
+            hullFront.castShadow = true;
+            group.add(hullFront);
+
+            const hullRear = hullFront.clone();
+            hullRear.position.x = -1.78;
+            group.add(hullRear);
+
+            const upperDeck = new THREE.Mesh(
+                new THREE.BoxGeometry(4.6, 0.6, 1.55),
+                new THREE.MeshStandardMaterial({
+                    color: 0xd6e1ea,
+                    emissive: 0x315874,
+                    emissiveIntensity: 0.25,
+                    metalness: 0.7,
+                    roughness: 0.28
+                })
+            );
+            upperDeck.position.set(0, 2.35, 0);
+            upperDeck.castShadow = true;
+            group.add(upperDeck);
+
+            const cockpitGlow = new THREE.Mesh(
+                new THREE.SphereGeometry(0.78, 16, 12),
+                new THREE.MeshStandardMaterial({
+                    color: 0xc6fbff,
+                    emissive: 0x62e6ff,
+                    emissiveIntensity: 0.85,
+                    metalness: 0.2,
+                    roughness: 0.12,
+                    transparent: true,
+                    opacity: 0.75
+                })
+            );
+            cockpitGlow.scale.set(1.1, 0.58, 0.85);
+            cockpitGlow.position.set(0, 2.45, 0.2);
+            group.add(cockpitGlow);
+
+            const wingLeft = new THREE.Mesh(
+                new THREE.BoxGeometry(0.35, 0.18, 2.3),
+                new THREE.MeshStandardMaterial({
+                    color: 0xbcc9d8,
+                    emissive: 0x3d6782,
+                    emissiveIntensity: 0.3,
+                    metalness: 0.7,
+                    roughness: 0.32
+                })
+            );
+            wingLeft.position.set(-2.15, 1.72, 0);
+            wingLeft.rotation.y = 0.28;
+            wingLeft.castShadow = true;
+            group.add(wingLeft);
+
+            const wingRight = wingLeft.clone();
+            wingRight.position.x = 2.15;
+            wingRight.rotation.y = -0.28;
+            group.add(wingRight);
+
+            const glow = new THREE.PointLight(0x96ecff, 1.6, 26);
+            glow.position.set(0, 2.2, 0.5);
+            group.add(glow);
+
+            const engineGlowLeft = new THREE.PointLight(0x7af4ff, 0.85, 10);
+            engineGlowLeft.position.set(-1.55, 1.65, -1.1);
+            group.add(engineGlowLeft);
+
+            const engineGlowRight = new THREE.PointLight(0x7af4ff, 0.85, 10);
+            engineGlowRight.position.set(1.55, 1.65, -1.1);
+            group.add(engineGlowRight);
+
+            const hitbox = new THREE.Mesh(
+                new THREE.BoxGeometry(4.8, 2.4, 2.2),
+                new THREE.MeshBasicMaterial()
+            );
+            hitbox.visible = false;
+            hitbox.position.y = 1.8;
+            group.add(hitbox);
+
+            scene.add(group);
+            const collector = { group, glow, hitbox, box: new THREE.Box3(), active: true, z: zPosition };
+            spaceshipCollectors.push(collector);
+            return collector;
+        }
+
+        function spawnSpaceshipCollector() {
+            createSpaceshipCollector(getNextSpaceshipZ());
+        }
+
+        function recycleSpaceshipCollector(collector) {
+            collector.z = getNextSpaceshipZ();
+            collector.group.position.set(THREE.MathUtils.randFloatSpread(roadWidth - 12), 1.1, collector.z);
+            collector.active = true;
+            collector.group.visible = true;
+        }
+
+        function setShieldMode(active, intensityFactor = 1) {
+            if (active) {
+                carGlow.intensity = spaceshipGlowIntensity * intensityFactor;
+                carSprite.material.emissive.set(0x6ae6ff);
+                carSprite.material.emissiveIntensity = 0.95 * intensityFactor;
+                carSprite.material.opacity = 0.78 + 0.22 * intensityFactor;
+            } else {
+                carGlow.intensity = 0;
+                carSprite.material.emissive.set(0x000000);
+                carSprite.material.emissiveIntensity = 0;
+                carSprite.material.opacity = 1;
+            }
+        }
+
+        function activateSpaceshipMode() {
+            shieldTimer = spaceshipModeDuration;
+            currentSpeed = Math.max(currentSpeed, 10);
+            setShieldMode(true);
+        }
+
+        function updateSpaceshipCollectors(delta) {
+            const carBox = new THREE.Box3().setFromObject(ballHitbox);
+
+            spaceshipCollectors.forEach((collector) => {
+                if (!collector.active) {
+                    if (ball.position.z < collector.z - 25) {
+                        recycleSpaceshipCollector(collector);
+                    }
+                    return;
+                }
+
+                collector.group.position.y = 1.1 + Math.sin((Date.now() * 0.003) + collector.z) * 0.18;
+                collector.box.setFromObject(collector.hitbox);
+
+                if (carBox.intersectsBox(collector.box)) {
+                    collector.active = false;
+                    collector.group.visible = false;
+                    activateSpaceshipMode();
+                    score += 400;
+                    updateUI();
+                    return;
+                }
+
+                if (ball.position.z < collector.z - 18) {
+                    recycleSpaceshipCollector(collector);
+                }
+            });
+        }
+
         function createZombie(zPosition) {
             const group = new THREE.Group();
-            const baseX = THREE.MathUtils.randFloatSpread(roadWidth - 8);
+            const baseX = THREE.MathUtils.randFloatSpread(roadWidth - 12);
             group.position.set(baseX, 0.85, zPosition);
 
             const sprite = new THREE.Mesh(
@@ -493,7 +811,7 @@
 
         function recycleZombie(zombie) {
             zombie.z = getNextZombieZ();
-            zombie.baseX = THREE.MathUtils.randFloatSpread(roadWidth - 8);
+            zombie.baseX = THREE.MathUtils.randFloatSpread(roadWidth - 12);
             zombie.group.position.set(zombie.baseX, 0.85, zombie.z);
             zombie.active = true;
             zombie.group.visible = true;
@@ -583,13 +901,20 @@
                 if (zombie.moving) {
                     zombie.movePhase += delta * zombie.moveSpeed;
                     const targetX = zombie.baseX + Math.sin(zombie.movePhase) * zombie.moveRange;
-                    zombie.group.position.x = THREE.MathUtils.clamp(targetX, -(roadWidth / 2 - 3.8), roadWidth / 2 - 3.8);
+                    zombie.group.position.x = THREE.MathUtils.clamp(targetX, -(roadWidth / 2 - 4.8), roadWidth / 2 - 4.8);
                 }
 
                 zombie.z = zombie.group.position.z;
                 zombie.box.setFromObject(zombie.hitbox);
 
                 if (carBox.intersectsBox(zombie.box)) {
+                    if (shieldTimer > 0) {
+                        zombie.active = false;
+                        zombie.group.visible = false;
+                        score += 150;
+                        updateUI();
+                        continue;
+                    }
                     showGameOver();
                     return;
                 }
@@ -615,10 +940,17 @@
                 recycleZombie(zombie);
             });
 
+            nextSpaceshipZ = roadStartZ - 240;
+            spaceshipCollectors.forEach((collector) => {
+                recycleSpaceshipCollector(collector);
+            });
+
             rockets.forEach((rocket) => {
                 scene.remove(rocket.mesh);
             });
             rockets = [];
+            shieldTimer = 0;
+            setShieldMode(false);
         }
 
         function createAlienShip(x, y, z, scale) {
@@ -812,16 +1144,43 @@
 
         function startGame() {
             gameStarted = true;
+            gamePaused = false;
             document.getElementById('startScreen').classList.add('hidden');
+            document.getElementById('pauseScreen').classList.add('hidden');
+            document.getElementById('pauseScreen').style.display = 'none';
+            document.getElementById('pauseBtn').textContent = 'Pause';
+            clock.getDelta();
             document.getElementById('bgVideo').play().catch(() => {});
+        }
+
+        function togglePause() {
+            if (!gameStarted || gameOver) return;
+
+            gamePaused = !gamePaused;
+            const pauseScreen = document.getElementById('pauseScreen');
+            const pauseBtn = document.getElementById('pauseBtn');
+
+            if (gamePaused) {
+                pauseScreen.classList.remove('hidden');
+                pauseScreen.style.display = 'flex';
+                pauseBtn.textContent = 'Resume';
+            } else {
+                pauseScreen.classList.add('hidden');
+                pauseScreen.style.display = 'none';
+                pauseBtn.textContent = 'Pause';
+                clock.getDelta();
+            }
         }
 
         function resetCar(positionZ = roadStartZ) {
             ball.position.set(0, 1.2, positionZ);
             ballVelocity.set(0, 0, 0);
             carHeading = 0;
-            currentSpeed = cruiseSpeed;
+            currentSpeed = 0;
+            steeringAmount = 0;
             previousCarZ = positionZ;
+            shieldTimer = 0;
+            setShieldMode(false);
             ball.rotation.set(0, carHeading, 0);
         }
 
@@ -847,9 +1206,9 @@
 
         function restartGame() {
             score = 0;
-            lives = 3;
             gameOver = false;
             gameStarted = true;
+            gamePaused = false;
 
             resetRoadWorld();
             resetCar(roadStartZ);
@@ -860,6 +1219,9 @@
             document.getElementById('gameOverScreen').style.display = 'none';
             document.getElementById('winScreen').classList.add('hidden');
             document.getElementById('winScreen').style.display = 'none';
+            document.getElementById('pauseScreen').classList.add('hidden');
+            document.getElementById('pauseScreen').style.display = 'none';
+            document.getElementById('pauseBtn').textContent = 'Pause';
             document.getElementById('bgVideo').play().catch(() => {});
 
             updateUI();
@@ -867,22 +1229,29 @@
 
         function showGameOver() {
             gameOver = true;
+            gamePaused = false;
             document.getElementById('finalScore').textContent = score;
             document.getElementById('distance').textContent = Math.max(0, Math.floor(roadStartZ - ball.position.z));
             document.getElementById('gameOverScreen').classList.remove('hidden');
             document.getElementById('gameOverScreen').style.display = 'flex';
+            document.getElementById('pauseScreen').classList.add('hidden');
+            document.getElementById('pauseScreen').style.display = 'none';
+            document.getElementById('pauseBtn').textContent = 'Pause';
         }
 
         function showWin() {
             gameOver = true;
+            gamePaused = false;
             document.getElementById('winScore').textContent = score;
             document.getElementById('winScreen').classList.remove('hidden');
             document.getElementById('winScreen').style.display = 'flex';
+            document.getElementById('pauseScreen').classList.add('hidden');
+            document.getElementById('pauseScreen').style.display = 'none';
+            document.getElementById('pauseBtn').textContent = 'Pause';
         }
 
         function updateUI() {
             document.getElementById('score').textContent = score;
-            document.getElementById('lives').textContent = lives;
         }
 
         function updateTrafficLights(delta) {
@@ -897,10 +1266,11 @@
                 }
 
                 const stopLineZ = light.z + light.stopLine.position.z;
-                const crossedLine = previousCarZ > stopLineZ && ball.position.z <= stopLineZ;
+                const failLineZ = stopLineZ + redLightFailBuffer;
+                const crossedLine = previousCarZ > failLineZ && ball.position.z <= failLineZ;
                 if (!light.triggered && crossedLine) {
                     light.triggered = true;
-                    if (light.isRed && currentSpeed > stopSpeedLimit) {
+                    if (light.isRed && currentSpeed > stopSpeedLimit && shieldTimer <= 0) {
                         showGameOver();
                     }
                 }
@@ -914,51 +1284,65 @@
         }
 
         function update(delta) {
-            if (!gameStarted || gameOver) return;
+            if (!gameStarted || gameOver || gamePaused) return;
 
             score = Math.max(score, Math.max(0, Math.floor((roadStartZ - ball.position.z) * 10)));
             updateUI();
             previousCarZ = ball.position.z;
 
-            if (keys['Space']) {
-                currentSpeed = Math.max(0, currentSpeed - brakeStrength * delta);
-            } else if (currentSpeed < cruiseSpeed) {
-                currentSpeed = Math.min(cruiseSpeed, currentSpeed + autoAcceleration * delta);
+            if (shieldTimer > 0) {
+                shieldTimer = Math.max(0, shieldTimer - delta);
+                if (shieldTimer > 0) {
+                    if (shieldTimer <= spaceshipBlinkDuration) {
+                        const fade = shieldTimer / spaceshipBlinkDuration;
+                        const blink = 0.45 + Math.abs(Math.sin((spaceshipBlinkDuration - shieldTimer) * 22)) * 0.55;
+                        setShieldMode(true, fade * blink);
+                    } else {
+                        setShieldMode(true, 1);
+                    }
+                } else {
+                    setShieldMode(false);
+                }
             }
 
-            if (keys['ArrowUp']) {
-                currentSpeed = Math.min(maxForwardSpeed, currentSpeed + boostAcceleration * delta);
+            if (shieldTimer > 0) {
+                const shieldTargetSpeed = shieldTimer <= spaceshipBlinkDuration
+                    ? THREE.MathUtils.lerp(0, spaceshipCruiseSpeed, shieldTimer / spaceshipBlinkDuration)
+                    : spaceshipCruiseSpeed;
+                currentSpeed = Math.min(shieldTargetSpeed, currentSpeed + spaceshipAcceleration * delta);
+            } else if (keys['ArrowUp']) {
+                currentSpeed = Math.min(maxForwardSpeed, currentSpeed + acceleration * delta);
+            } else {
+                currentSpeed = Math.max(0, currentSpeed - coastingDrag * delta);
             }
 
             currentSpeed = THREE.MathUtils.clamp(currentSpeed, 0, maxForwardSpeed);
 
             const steeringInput = (keys['ArrowRight'] ? 1 : 0) - (keys['ArrowLeft'] ? 1 : 0);
-            const steeringGrip = THREE.MathUtils.clamp(Math.abs(currentSpeed) / maxForwardSpeed, 0.2, 1);
-            carHeading += steeringInput * steeringSpeed * steeringGrip * delta;
+            steeringAmount += (steeringInput - steeringAmount) * Math.min(1, steeringResponse * delta);
+
+            const speedRatio = THREE.MathUtils.clamp(Math.abs(currentSpeed) / maxForwardSpeed, 0, 1);
+            const steeringGrip = THREE.MathUtils.lerp(0.3, 1, speedRatio);
+            const targetYaw = steeringAmount * 0.22;
+            carHeading += (targetYaw - carHeading) * Math.min(1, steeringSpeed * 3.2 * delta);
             ball.rotation.set(0, carHeading, 0);
 
-            const forward = new THREE.Vector3(Math.sin(carHeading), 0, -Math.cos(carHeading));
-            const lateral = new THREE.Vector3(Math.cos(carHeading), 0, Math.sin(carHeading));
+            const forward = new THREE.Vector3(0, 0, -1);
+            const lateral = new THREE.Vector3(1, 0, 0);
 
             ballVelocity.copy(forward.multiplyScalar(currentSpeed));
 
-            const lateralShift = steeringInput * laneChangeSpeed * delta * (0.35 + steeringGrip * 0.65);
+            const lateralShift = steeringAmount * laneChangeSpeed * delta * (0.32 + steeringGrip * 0.42);
             ball.position.add(lateral.multiplyScalar(lateralShift));
             ball.position.add(ballVelocity.clone().multiplyScalar(delta));
 
-            ball.position.x = THREE.MathUtils.clamp(ball.position.x, -(roadWidth / 2 - 2.2), roadWidth / 2 - 2.2);
+            ball.position.x = THREE.MathUtils.clamp(ball.position.x, -(roadWidth / 2 - 2.8), roadWidth / 2 - 2.8);
 
             updateRoadSegments();
 
             const supportHeight = getTrackSupportHeight();
             if (supportHeight === null) {
-                lives--;
-                updateUI();
-                if (lives <= 0) {
-                    showGameOver();
-                } else {
-                    resetCar(Math.min(ball.position.z + 15, roadStartZ));
-                }
+                showGameOver();
                 return;
             }
 
@@ -969,6 +1353,7 @@
 
             updateRockets(delta);
             updateZombies(delta);
+            updateSpaceshipCollectors(delta);
             if (gameOver) return;
 
             const cameraTargetX = ball.position.x * 0.3;
