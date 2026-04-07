@@ -41,11 +41,11 @@
         </div>
         <div class="bg-black/50 backdrop-blur-sm rounded-lg p-4 text-white text-sm">
             <div class="font-bold mb-1">Controls</div>
-            <div>Up Arrow - Move Straight</div>
-            <div>Down Arrow - Move Back</div>
+            <div>Up Arrow - Speed Boost</div>
+            <div>Down Arrow - Shoot Rocket</div>
             <div>Left Arrow - Move Left</div>
             <div>Right Arrow - Move Right</div>
-            <div>Space - Brake</div>
+            <div>Space - Stop Car</div>
             <div class="mt-2 text-red-300">Stop at red lights</div>
         </div>
     </div>
@@ -88,22 +88,23 @@
         let ball, ballHitbox, ballVelocity = new THREE.Vector3();
         let carHeading = 0;
         let currentSpeed = 0;
-        let platforms = [], roadSegments = [], trafficLights = [];
+        let platforms = [], roadSegments = [], trafficLights = [], zombies = [], rockets = [];
         let trafficLightTextures = {};
+        let zombieTexture, rocketTexture;
         let nextTrafficLightZ = 0;
+        let nextZombieZ = 0;
         let previousCarZ = 0;
         let score = 0, lives = 3;
         let gameStarted = false, gameOver = false;
         let keys = {};
         let clock = new THREE.Clock();
         const laneChangeSpeed = 12;
-        const acceleration = 26;
-        const reverseAcceleration = 16;
         const brakeStrength = 38;
-        const drag = 0.985;
+        const cruiseSpeed = 18;
+        const autoAcceleration = 20;
+        const boostAcceleration = 18;
         const steeringSpeed = 1.9;
         const maxForwardSpeed = 24;
-        const maxReverseSpeed = -10;
         const carRideHeight = 0.7;
         const roadWidth = 24;
         const roadLength = 180;
@@ -113,8 +114,16 @@
         const trafficLightCount = 5;
         const trafficLightGapMin = 50;
         const trafficLightGapMax = 90;
-        const trafficStopBuffer = 5;
         const stopSpeedLimit = 3;
+        const zombieCount = 6;
+        const zombieGapMin = 42;
+        const zombieGapMax = 75;
+        const rocketSpeed = 48;
+        const movingZombieChance = 0.45;
+        const movingZombieRangeMin = 2.5;
+        const movingZombieRangeMax = 6;
+        const movingZombieSpeedMin = 1.1;
+        const movingZombieSpeedMax = 2.4;
 
         // Initialize Three.js
         function init() {
@@ -167,7 +176,10 @@
             window.addEventListener('resize', onWindowResize);
             window.addEventListener('keydown', (e) => {
                 keys[e.code] = true;
-                if (e.code === 'Space') e.preventDefault();
+                if (e.code === 'Space' || e.code === 'ArrowDown') e.preventDefault();
+                if (e.code === 'ArrowDown' && gameStarted && !gameOver && !e.repeat) {
+                    fireRocket();
+                }
             });
             window.addEventListener('keyup', (e) => keys[e.code] = false);
 
@@ -186,6 +198,10 @@
             trafficLightTextures.green = textureLoader.load('assets/traffic-light-green.png');
             trafficLightTextures.red.encoding = THREE.sRGBEncoding;
             trafficLightTextures.green.encoding = THREE.sRGBEncoding;
+            zombieTexture = textureLoader.load('assets/zombies.png');
+            rocketTexture = textureLoader.load('assets/rocket.png');
+            zombieTexture.encoding = THREE.sRGBEncoding;
+            rocketTexture.encoding = THREE.sRGBEncoding;
 
             ball = new THREE.Group();
             ball.position.set(0, 1.2, 0);
@@ -230,6 +246,8 @@
             platforms = [];
             roadSegments = [];
             trafficLights = [];
+            zombies = [];
+            rockets = [];
 
             for (let i = 0; i < roadSegmentCount; i++) {
                 const segmentCenterZ = roadCenterZ - i * roadLength;
@@ -242,9 +260,14 @@
                 createAlienShip(x, 10 + Math.random() * 8, z, 4 + Math.random() * 3);
             }
 
-            nextTrafficLightZ = roadStartZ - 60;
+            nextTrafficLightZ = roadStartZ - 180;
             for (let i = 0; i < trafficLightCount; i++) {
                 spawnTrafficLight();
+            }
+
+            nextZombieZ = roadStartZ - 95;
+            for (let i = 0; i < zombieCount; i++) {
+                spawnZombie();
             }
         }
 
@@ -342,6 +365,11 @@
             return nextTrafficLightZ;
         }
 
+        function getNextZombieZ() {
+            nextZombieZ -= THREE.MathUtils.randFloat(zombieGapMin, zombieGapMax);
+            return nextZombieZ;
+        }
+
         function setTrafficLightState(light, isRed) {
             light.isRed = isRed;
             light.sprite.material.map = isRed ? trafficLightTextures.red : trafficLightTextures.green;
@@ -415,15 +443,182 @@
             });
         }
 
+        function createZombie(zPosition) {
+            const group = new THREE.Group();
+            const baseX = THREE.MathUtils.randFloatSpread(roadWidth - 8);
+            group.position.set(baseX, 0.85, zPosition);
+
+            const sprite = new THREE.Mesh(
+                new THREE.PlaneGeometry(8.5, 4.4),
+                new THREE.MeshStandardMaterial({
+                    map: zombieTexture,
+                    transparent: true,
+                    alphaTest: 0.08,
+                    side: THREE.DoubleSide
+                })
+            );
+            sprite.position.y = 2.1;
+            sprite.castShadow = true;
+            group.add(sprite);
+
+            const hitbox = new THREE.Mesh(
+                new THREE.BoxGeometry(7.2, 4.1, 1.6),
+                new THREE.MeshBasicMaterial()
+            );
+            hitbox.visible = false;
+            hitbox.position.y = 2.1;
+            group.add(hitbox);
+
+            scene.add(group);
+            const zombie = {
+                group,
+                sprite,
+                hitbox,
+                box: new THREE.Box3(),
+                active: true,
+                z: zPosition,
+                baseX,
+                moving: Math.random() < movingZombieChance,
+                moveRange: THREE.MathUtils.randFloat(movingZombieRangeMin, movingZombieRangeMax),
+                moveSpeed: THREE.MathUtils.randFloat(movingZombieSpeedMin, movingZombieSpeedMax),
+                movePhase: Math.random() * Math.PI * 2
+            };
+            zombies.push(zombie);
+            return zombie;
+        }
+
+        function spawnZombie() {
+            createZombie(getNextZombieZ());
+        }
+
+        function recycleZombie(zombie) {
+            zombie.z = getNextZombieZ();
+            zombie.baseX = THREE.MathUtils.randFloatSpread(roadWidth - 8);
+            zombie.group.position.set(zombie.baseX, 0.85, zombie.z);
+            zombie.active = true;
+            zombie.group.visible = true;
+            zombie.moving = Math.random() < movingZombieChance;
+            zombie.moveRange = THREE.MathUtils.randFloat(movingZombieRangeMin, movingZombieRangeMax);
+            zombie.moveSpeed = THREE.MathUtils.randFloat(movingZombieSpeedMin, movingZombieSpeedMax);
+            zombie.movePhase = Math.random() * Math.PI * 2;
+        }
+
+        function fireRocket() {
+            const rocket = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.8, 0.9),
+                new THREE.MeshStandardMaterial({
+                    map: rocketTexture,
+                    transparent: true,
+                    alphaTest: 0.08,
+                    side: THREE.DoubleSide,
+                    emissive: 0xff8c4d,
+                    emissiveIntensity: 0.25
+                })
+            );
+            rocket.position.copy(ball.position);
+            rocket.position.y += 1.45;
+
+            const heading = new THREE.Vector3(Math.sin(carHeading), 0, -Math.cos(carHeading)).normalize();
+            rocket.position.add(heading.clone().multiplyScalar(3.4));
+            rocket.rotation.y = -carHeading;
+            scene.add(rocket);
+
+            rockets.push({
+                mesh: rocket,
+                direction: heading,
+                box: new THREE.Box3(),
+                life: 4
+            });
+        }
+
+        function removeRocket(index) {
+            scene.remove(rockets[index].mesh);
+            rockets.splice(index, 1);
+        }
+
+        function updateRockets(delta) {
+            for (let i = rockets.length - 1; i >= 0; i--) {
+                const rocket = rockets[i];
+                rocket.mesh.position.add(rocket.direction.clone().multiplyScalar(rocketSpeed * delta));
+                rocket.life -= delta;
+
+                if (rocket.life <= 0 || rocket.mesh.position.z < ball.position.z - roadLength * 2) {
+                    removeRocket(i);
+                    continue;
+                }
+
+                rocket.box.setFromObject(rocket.mesh);
+                let hitZombie = false;
+
+                for (const zombie of zombies) {
+                    if (!zombie.active) continue;
+                    zombie.box.setFromObject(zombie.hitbox);
+                    if (rocket.box.intersectsBox(zombie.box)) {
+                        zombie.active = false;
+                        zombie.group.visible = false;
+                        score += 250;
+                        updateUI();
+                        hitZombie = true;
+                        break;
+                    }
+                }
+
+                if (hitZombie) {
+                    removeRocket(i);
+                }
+            }
+        }
+
+        function updateZombies(delta) {
+            const carBox = new THREE.Box3().setFromObject(ballHitbox);
+
+            for (const zombie of zombies) {
+                if (!zombie.active) {
+                    if (ball.position.z < zombie.z - 25) {
+                        recycleZombie(zombie);
+                    }
+                    continue;
+                }
+
+                if (zombie.moving) {
+                    zombie.movePhase += delta * zombie.moveSpeed;
+                    const targetX = zombie.baseX + Math.sin(zombie.movePhase) * zombie.moveRange;
+                    zombie.group.position.x = THREE.MathUtils.clamp(targetX, -(roadWidth / 2 - 3.8), roadWidth / 2 - 3.8);
+                }
+
+                zombie.z = zombie.group.position.z;
+                zombie.box.setFromObject(zombie.hitbox);
+
+                if (carBox.intersectsBox(zombie.box)) {
+                    showGameOver();
+                    return;
+                }
+
+                if (ball.position.z < zombie.z - 18) {
+                    recycleZombie(zombie);
+                }
+            }
+        }
+
         function resetRoadWorld() {
             roadSegments.forEach((segment, index) => {
                 segment.position.z = roadCenterZ - index * roadLength;
             });
 
-            nextTrafficLightZ = roadStartZ - 60;
+            nextTrafficLightZ = roadStartZ - 180;
             trafficLights.forEach((light) => {
                 recycleTrafficLight(light);
             });
+
+            nextZombieZ = roadStartZ - 95;
+            zombies.forEach((zombie) => {
+                recycleZombie(zombie);
+            });
+
+            rockets.forEach((rocket) => {
+                scene.remove(rocket.mesh);
+            });
+            rockets = [];
         }
 
         function createAlienShip(x, y, z, scale) {
@@ -625,7 +820,7 @@
             ball.position.set(0, 1.2, positionZ);
             ballVelocity.set(0, 0, 0);
             carHeading = 0;
-            currentSpeed = 0;
+            currentSpeed = cruiseSpeed;
             previousCarZ = positionZ;
             ball.rotation.set(0, carHeading, 0);
         }
@@ -725,19 +920,17 @@
             updateUI();
             previousCarZ = ball.position.z;
 
-            if (keys['ArrowUp']) currentSpeed += acceleration * delta;
-            if (keys['ArrowDown']) currentSpeed -= reverseAcceleration * delta;
-            if (!keys['ArrowUp'] && !keys['ArrowDown']) currentSpeed *= drag;
-
             if (keys['Space']) {
-                if (currentSpeed > 0) {
-                    currentSpeed = Math.max(0, currentSpeed - brakeStrength * delta);
-                } else if (currentSpeed < 0) {
-                    currentSpeed = Math.min(0, currentSpeed + brakeStrength * delta);
-                }
+                currentSpeed = Math.max(0, currentSpeed - brakeStrength * delta);
+            } else if (currentSpeed < cruiseSpeed) {
+                currentSpeed = Math.min(cruiseSpeed, currentSpeed + autoAcceleration * delta);
             }
 
-            currentSpeed = THREE.MathUtils.clamp(currentSpeed, maxReverseSpeed, maxForwardSpeed);
+            if (keys['ArrowUp']) {
+                currentSpeed = Math.min(maxForwardSpeed, currentSpeed + boostAcceleration * delta);
+            }
+
+            currentSpeed = THREE.MathUtils.clamp(currentSpeed, 0, maxForwardSpeed);
 
             const steeringInput = (keys['ArrowRight'] ? 1 : 0) - (keys['ArrowLeft'] ? 1 : 0);
             const steeringGrip = THREE.MathUtils.clamp(Math.abs(currentSpeed) / maxForwardSpeed, 0.2, 1);
@@ -772,6 +965,10 @@
             ball.position.y = supportHeight + carRideHeight;
 
             updateTrafficLights(delta);
+            if (gameOver) return;
+
+            updateRockets(delta);
+            updateZombies(delta);
             if (gameOver) return;
 
             const cameraTargetX = ball.position.x * 0.3;
