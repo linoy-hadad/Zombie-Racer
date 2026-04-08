@@ -61,6 +61,10 @@ canvas {
     z-index: 20;
 }
 
+.hidden {
+    display: none !important;
+}
+
 .overlay-dark {
     background: rgb(0 0 0 / 0.8);
 }
@@ -86,6 +90,50 @@ canvas {
     color: white;
 }
 
+.game-over-card {
+    position: relative;
+    width: min(92vw, 38rem);
+    padding: 9.5rem 2rem 2.25rem;
+    border: 1px solid rgb(239 68 68 / 0.22);
+    border-radius: 1.75rem;
+    background:
+        radial-gradient(circle at top, rgb(164 20 20 / 0.2), transparent 42%),
+        linear-gradient(180deg, rgb(18 18 22 / 0.94), rgb(6 6 8 / 0.97));
+    box-shadow:
+        0 1.5rem 4rem rgb(0 0 0 / 0.48),
+        inset 0 1px 0 rgb(255 255 255 / 0.05);
+    overflow: visible;
+}
+
+.game-over-copy {
+    position: relative;
+    z-index: 2;
+}
+
+.game-over-zombie {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    z-index: 3;
+    width: clamp(11rem, 26vw, 15.5rem);
+    max-width: 48%;
+    transform: translate(-50%, -58%) rotate(-4deg);
+    transform-origin: top center;
+    filter: drop-shadow(0 1.25rem 1.5rem rgb(0 0 0 / 0.6));
+    pointer-events: none;
+    animation: zombie-hang 3.4s ease-in-out infinite;
+}
+
+@keyframes zombie-hang {
+    0%, 100% {
+        transform: translate(-50%, -58%) rotate(-4deg);
+    }
+
+    50% {
+        transform: translate(-50%, -55%) rotate(2deg);
+    }
+}
+
 .overlay-title {
     margin-bottom: 1rem;
     font-size: 3rem;
@@ -107,4 +155,20 @@ canvas {
     margin-bottom: 2rem;
     font-size: 1.25rem;
     color: rgb(156 163 175);
+}
+
+@media (max-width: 640px) {
+    .game-over-card {
+        padding: 7.5rem 1.25rem 1.5rem;
+        border-radius: 1.25rem;
+    }
+
+    .game-over-zombie {
+        width: clamp(9rem, 44vw, 12rem);
+        max-width: 56%;
+    }
+
+    .overlay-title {
+        font-size: 2.3rem;
+    }
 }

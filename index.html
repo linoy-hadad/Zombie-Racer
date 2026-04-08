@@ -4,30 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Alien Escape Run</title>
+    <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <style>
-        body { margin: 0; overflow: hidden; background: #020308; }
-        canvas { display: block; position: relative; z-index: 2; }
-        #bgVideo {
-            position: fixed;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            z-index: 0;
-            filter: saturate(1.15) brightness(0.55) contrast(1.05);
-        }
-        #bgOverlay {
-            position: fixed;
-            inset: 0;
-            z-index: 1;
-            background:
-                radial-gradient(circle at 50% 70%, rgba(255, 120, 0, 0.12), transparent 35%),
-                linear-gradient(to bottom, rgba(3, 8, 18, 0.2), rgba(3, 8, 18, 0.8));
-            pointer-events: none;
-        }
-    </style>
 </head>
 <body class="bg-black">
     <video id="bgVideo" autoplay muted loop playsinline>
@@ -50,45 +29,54 @@
     </audio>
     <div id="bgOverlay"></div>
     <div id="ui" class="fixed top-0 left-0 w-full p-4 flex justify-between items-start z-10">
-        <div class="bg-black/50 backdrop-blur-sm rounded-lg p-4 text-white">
-            <div class="text-lg font-bold">Distance: <span id="currentDistance">0</span>m</div>
-        </div>
-        <div class="bg-black/50 backdrop-blur-sm rounded-lg p-4 text-white text-sm">
-            <div class="font-bold mb-1">Controls</div>
-            <div>Up Arrow - Move Forward</div>
-            <div>Left Arrow - Move Left</div>
-            <div>Right Arrow - Move Right</div>
-            <div>Space - Jump</div>
-            <div>Space + Up - Big Jump</div>
+        <div class="flex flex-col gap-3">
+            <div class="hud-panel">
+                <div class="text-lg font-bold">Distance: <span id="currentDistance">0</span>m</div>
+            </div>
+            <div class="hud-panel text-sm">
+                <div class="font-bold mb-1">Controls</div>
+                <div>Up Arrow - Move Forward</div>
+                <div>Left Arrow - Move Left</div>
+                <div>Right Arrow - Move Right</div>
+                <div>Space - Jump</div>
+                <div>Space + Up - Big Jump</div>
+            </div>
         </div>
         <div class="flex gap-3">
-            <button id="muteBtn" class="bg-black/50 backdrop-blur-sm rounded-lg px-5 py-3 text-white font-semibold hover:bg-black/65 transition-colors">
+            <button id="muteBtn" class="hud-button">
                 Sound On
             </button>
-            <button id="pauseBtn" class="bg-black/50 backdrop-blur-sm rounded-lg px-5 py-3 text-white font-semibold hover:bg-black/65 transition-colors">
+            <button id="pauseBtn" class="hud-button">
                 Pause
             </button>
         </div>
     </div>
 
-    <div id="startScreen" class="fixed inset-0 bg-black/80 flex items-center justify-center z-20">
-        <div class="text-center text-white">
-            <h1 class="text-5xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-cyan-400">Alien Escape Run</h1>
-            <p class="text-xl mb-8 text-gray-300">Drive the endless highway and survive the invasion.</p>
-            <button id="startBtn" class="px-8 py-4 bg-gradient-to-r from-pink-500 to-cyan-500 rounded-full text-xl font-bold hover:scale-105 transition-transform">
+    <div id="startScreen" class="overlay-screen overlay-dark">
+        <div class="overlay-content">
+            <h1 class="overlay-title text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-cyan-400">Alien Escape Run</h1>
+            <p class="overlay-body text-gray-300">Drive the endless highway and survive the invasion.</p>
+            <button id="startBtn" class="primary-pill-button bg-gradient-to-r from-pink-500 to-cyan-500">
                 Start Game
             </button>
         </div>
     </div>
 
-    <div id="gameOverScreen" class="fixed inset-0 bg-black/80 hidden items-center justify-center z-20">
-        <div class="text-center text-white">
-            <h1 class="text-5xl font-bold mb-4 text-red-500">Game Over</h1>
-            <p class="text-2xl mb-2">Distance: <span id="distance">0</span>m</p>
-            <p class="text-xl mb-8 text-gray-400">Top Record: <span id="topRecord">0</span>m</p>
-            <button id="restartBtn" class="px-8 py-4 bg-gradient-to-r from-pink-500 to-cyan-500 rounded-full text-xl font-bold hover:scale-105 transition-transform">
-                Play Again
-            </button>
+    <div id="gameOverScreen" class="overlay-screen overlay-dark hidden">
+        <div class="overlay-content game-over-card">
+            <img
+                src="assets/game-over-zombie.png"
+                alt="Zombie hanging over the game over message"
+                class="game-over-zombie"
+            >
+            <div class="game-over-copy">
+                <h1 class="overlay-title text-red-500">Game Over</h1>
+                <p class="overlay-stat">Distance: <span id="distance">0</span>m</p>
+                <p class="overlay-subtle">Top Record: <span id="topRecord">0</span>m</p>
+                <button id="restartBtn" class="primary-pill-button bg-gradient-to-r from-pink-500 to-cyan-500">
+                    Play Again
+                </button>
+            </div>
         </div>
     </div>
 
@@ -96,11 +84,11 @@
         You've just hit a new record!
     </div>
 
-    <div id="pauseScreen" class="fixed inset-0 bg-black/70 hidden items-center justify-center z-20">
-        <div class="text-center text-white">
-            <h1 class="text-5xl font-bold mb-4 text-cyan-300">Paused</h1>
-            <p class="text-xl text-gray-300 mb-6">Press Resume to continue</p>
-            <button id="resumeBtn" class="px-8 py-4 bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full text-xl font-bold hover:scale-105 transition-transform">
+    <div id="pauseScreen" class="overlay-screen overlay-muted hidden">
+        <div class="overlay-content">
+            <h1 class="overlay-title text-cyan-300">Paused</h1>
+            <p class="overlay-body text-gray-300 mb-6">Press Resume to continue</p>
+            <button id="resumeBtn" class="primary-pill-button bg-gradient-to-r from-cyan-500 to-blue-500">
                 Resume
             </button>
         </div>
@@ -144,14 +132,21 @@
         let hardSectionStreak = 0;
         let sectionsSinceSpaceship = 0;
         let remainingOpeningSections = 0;
+        let recentEncounterTypes = [];
         let gaplessSegmentStreak = 0;
         let gapSegmentStreak = 0;
+        let recentGapHistory = [];
         const laneChangeSpeed = 12;
-        const acceleration = 48;
+        const acceleration = 58;
         const steeringSpeed = 1.9;
         const steeringResponse = 5.4;
         const coastingDrag = 14;
-        const maxForwardSpeed = 40;
+        const maxForwardSpeed = 48;
+        const distanceSpeedStep = 140;
+        const distanceSpeedBoost = 2.4;
+        const maxDistanceSpeedBoost = 14;
+        const distanceAccelerationBoost = 1.4;
+        const maxDistanceAccelerationBoost = 10;
         const carRideHeight = 0.7;
         const roadWidth = 28;
         const roadLength = 180;
@@ -166,7 +161,7 @@
         const gravity = 42;
         const jumpVelocity = 17;
         const boostedJumpVelocity = 23;
-        const gapChance = 0.35;
+        const gapChance = 0.24;
         const gapLengthMin = 12;
         const gapLengthMax = 18;
         const extendedGapChance = 0.38;
@@ -194,8 +189,10 @@
         const movingZombieSpeedMin = 1.1;
         const movingZombieSpeedMax = 2.4;
         const sectionLength = 42;
-        const maxEmptySectionStreak = 2;
-        const openingSectionCount = 2;
+        const maxEmptySectionStreak = 1;
+        const openingSectionCount = 1;
+        const encounterHistoryLimit = 4;
+        const gapHistoryLimit = 4;
 
         // Initialize Three.js
         function init() {
@@ -645,7 +642,8 @@
             segmentData.gapEnd = null;
 
             if (makeBroken) {
-                const gapLength = Math.random() < extendedGapChance
+                const profile = getDifficultyProfile();
+                const gapLength = Math.random() < (extendedGapChance + profile.extendedGapBonus)
                     ? THREE.MathUtils.randFloat(extendedGapLengthMin, extendedGapLengthMax)
                     : THREE.MathUtils.randFloat(gapLengthMin, gapLengthMax);
                 const gapCenter = THREE.MathUtils.randFloat(-roadLength * 0.12, roadLength * 0.12);
@@ -757,32 +755,231 @@
             hardSectionStreak = 0;
             sectionsSinceSpaceship = 0;
             remainingOpeningSections = openingSectionCount;
+            recentEncounterTypes = [];
         }
 
         function resetGapPlanner() {
             gaplessSegmentStreak = 0;
             gapSegmentStreak = 0;
+            recentGapHistory = [];
+        }
+
+        function getDifficultyProfile(distance = currentDistance) {
+            if (distance < 250) {
+                return {
+                    tier: 0,
+                    gapChanceMultiplier: 0.42,
+                    maxGaplessSegments: 5,
+                    forcedGaplessAfterGap: 2,
+                    emptyWeight: 5,
+                    rockWeight: 28,
+                    zombieWeight: 28,
+                    lightWeight: 14,
+                    spaceshipWeight: sectionsSinceSpaceship >= 7 ? 17 : sectionsSinceSpaceship >= 5 ? 9 : 4,
+                    comboWeight: 2,
+                    movingZombieChance: 0.42,
+                    movingZombieSpeedMin: 1.1,
+                    movingZombieSpeedMax: 2.3,
+                    movingZombieRangeMin: 2.5,
+                    movingZombieRangeMax: 5.6,
+                    redLightMin: 3.1,
+                    redLightMax: 5.2,
+                    greenLightMin: 4.4,
+                    greenLightMax: 7.1,
+                    extendedGapBonus: -0.16
+                };
+            }
+
+            if (distance < 600) {
+                return {
+                    tier: 1,
+                    gapChanceMultiplier: 0.72,
+                    maxGaplessSegments: 4,
+                    forcedGaplessAfterGap: 2,
+                    emptyWeight: 3,
+                    rockWeight: 30,
+                    zombieWeight: 30,
+                    lightWeight: 18,
+                    spaceshipWeight: sectionsSinceSpaceship >= 7 ? 19 : sectionsSinceSpaceship >= 5 ? 10 : 4,
+                    comboWeight: 8,
+                    movingZombieChance: 0.56,
+                    movingZombieSpeedMin: 1.35,
+                    movingZombieSpeedMax: 2.8,
+                    movingZombieRangeMin: 2.9,
+                    movingZombieRangeMax: 6.4,
+                    redLightMin: 2.7,
+                    redLightMax: 4.5,
+                    greenLightMin: 3.8,
+                    greenLightMax: 6.0,
+                    extendedGapBonus: -0.04
+                };
+            }
+
+            if (distance < 1000) {
+                return {
+                    tier: 2,
+                    gapChanceMultiplier: 0.92,
+                    maxGaplessSegments: 3,
+                    forcedGaplessAfterGap: 1,
+                    emptyWeight: 2,
+                    rockWeight: 33,
+                    zombieWeight: 33,
+                    lightWeight: 20,
+                    spaceshipWeight: sectionsSinceSpaceship >= 7 ? 20 : sectionsSinceSpaceship >= 5 ? 10 : 5,
+                    comboWeight: 13,
+                    movingZombieChance: 0.62,
+                    movingZombieSpeedMin: 1.7,
+                    movingZombieSpeedMax: 3.25,
+                    movingZombieRangeMin: 3.2,
+                    movingZombieRangeMax: 7.1,
+                    redLightMin: 2.4,
+                    redLightMax: 4.0,
+                    greenLightMin: 3.2,
+                    greenLightMax: 5.1,
+                    extendedGapBonus: 0.14
+                };
+            }
+
+            return {
+                tier: 3,
+                gapChanceMultiplier: 1.08,
+                maxGaplessSegments: 3,
+                forcedGaplessAfterGap: 1,
+                emptyWeight: 1,
+                rockWeight: 35,
+                zombieWeight: 35,
+                lightWeight: 22,
+                spaceshipWeight: sectionsSinceSpaceship >= 7 ? 22 : sectionsSinceSpaceship >= 5 ? 11 : 5,
+                comboWeight: 18,
+                movingZombieChance: 0.7,
+                movingZombieSpeedMin: 2.0,
+                movingZombieSpeedMax: 3.8,
+                movingZombieRangeMin: 3.5,
+                movingZombieRangeMax: 7.8,
+                redLightMin: 2.1,
+                redLightMax: 3.6,
+                greenLightMin: 2.9,
+                greenLightMax: 4.6,
+                extendedGapBonus: 0.2
+            };
+        }
+
+        function applyZombieDifficulty(zombie, profile = getDifficultyProfile()) {
+            zombie.moving = Math.random() < profile.movingZombieChance;
+            zombie.moveRange = THREE.MathUtils.randFloat(profile.movingZombieRangeMin, profile.movingZombieRangeMax);
+            zombie.moveSpeed = THREE.MathUtils.randFloat(profile.movingZombieSpeedMin, profile.movingZombieSpeedMax);
+            zombie.movePhase = Math.random() * Math.PI * 2;
         }
 
         function shouldCreateGap() {
-            if (gaplessSegmentStreak >= 2) {
+            const profile = getDifficultyProfile();
+            const recentGaps = recentGapHistory.reduce((sum, value) => sum + value, 0);
+
+            if (recentGapHistory.length >= 2 && recentGapHistory[recentGapHistory.length - 1] === 1) {
+                gapSegmentStreak = 0;
+                gaplessSegmentStreak += 1;
+                recentGapHistory.push(0);
+                if (recentGapHistory.length > gapHistoryLimit) recentGapHistory.shift();
+                return false;
+            }
+
+            if (gapSegmentStreak >= profile.forcedGaplessAfterGap) {
+                gapSegmentStreak = 0;
+                gaplessSegmentStreak += 1;
+                recentGapHistory.push(0);
+                if (recentGapHistory.length > gapHistoryLimit) recentGapHistory.shift();
+                return false;
+            }
+
+            if (gaplessSegmentStreak >= profile.maxGaplessSegments) {
                 gaplessSegmentStreak = 0;
-                gapSegmentStreak += 1;
+                gapSegmentStreak = 1;
+                recentGapHistory.push(1);
+                if (recentGapHistory.length > gapHistoryLimit) recentGapHistory.shift();
                 return true;
             }
 
-            const adjustedGapChance = gapSegmentStreak >= 1 ? Math.max(0.12, gapChance * 0.45) : gapChance;
+            let adjustedGapChance = (gaplessSegmentStreak === 0 ? gapChance * 0.55 : gapChance * 0.82) * profile.gapChanceMultiplier;
+            if (recentGaps >= 1) adjustedGapChance *= 0.45;
+            if (recentGaps >= 2) adjustedGapChance *= 0.25;
+            if (gaplessSegmentStreak >= Math.max(1, profile.maxGaplessSegments - 1)) adjustedGapChance *= 1.45;
             const makeGap = Math.random() < adjustedGapChance;
 
             if (makeGap) {
                 gaplessSegmentStreak = 0;
-                gapSegmentStreak += 1;
+                gapSegmentStreak = 1;
             } else {
                 gaplessSegmentStreak += 1;
                 gapSegmentStreak = 0;
             }
 
+            recentGapHistory.push(makeGap ? 1 : 0);
+            if (recentGapHistory.length > gapHistoryLimit) recentGapHistory.shift();
             return makeGap;
+        }
+
+        function getEncounterFamily(type) {
+            if (type === 'rock' || type === 'zombie') return 'obstacle';
+            if (type === 'trafficLight') return 'control';
+            if (type === 'spaceship') return 'reward';
+            if (type === 'combo') return 'combo';
+            return 'empty';
+        }
+
+        function tuneEncounterWeight(type, baseWeight, profile) {
+            if (baseWeight <= 0) return 0;
+
+            let weight = baseWeight;
+            const lastType = recentEncounterTypes[recentEncounterTypes.length - 1] ?? null;
+            const twoBackType = recentEncounterTypes[recentEncounterTypes.length - 2] ?? null;
+            const lastFamily = getEncounterFamily(lastType);
+            const currentFamily = getEncounterFamily(type);
+            const recentMatches = recentEncounterTypes.filter((entry) => entry === type).length;
+
+            if (recentMatches > 0) {
+                weight *= recentMatches >= 2 ? 0.25 : 0.62;
+            }
+
+            if (lastType === type) {
+                weight *= type === 'empty' ? 0.18 : 0.32;
+            }
+
+            if (lastFamily !== 'empty' && currentFamily === lastFamily) {
+                weight *= 0.8;
+            }
+
+            if (lastType === 'empty' && type !== 'empty') {
+                weight *= 1.18;
+            }
+
+            if (lastFamily === 'combo' && currentFamily === 'combo') {
+                weight *= 0.35;
+            }
+
+            if (twoBackType === type && lastType !== type) {
+                weight *= 0.8;
+            }
+
+            if (type === 'spaceship' && sectionsSinceSpaceship >= 6) {
+                weight *= 1.25;
+            }
+
+            if ((type === 'rock' || type === 'zombie') && lastType && lastType !== type && getEncounterFamily(lastType) === 'obstacle') {
+                weight *= 1.12;
+            }
+
+            if (type === 'combo' && profile.tier >= 1 && hardSectionStreak === 0) {
+                weight *= 1.15;
+            }
+
+            return Math.max(0.1, weight);
+        }
+
+        function rememberEncounterType(type) {
+            recentEncounterTypes.push(type);
+            if (recentEncounterTypes.length > encounterHistoryLimit) {
+                recentEncounterTypes.shift();
+            }
         }
 
         function weightedPick(entries) {
@@ -796,6 +993,8 @@
         }
 
         function chooseEncounterType() {
+            const profile = getDifficultyProfile();
+
             if (remainingOpeningSections > 0) {
                 remainingOpeningSections -= 1;
                 return 'empty';
@@ -804,16 +1003,16 @@
             const choices = [];
 
             if (emptySectionStreak < maxEmptySectionStreak) {
-                choices.push({ type: 'empty', weight: emptySectionStreak === 1 ? 8 : 15 });
+                choices.push({ type: 'empty', weight: tuneEncounterWeight('empty', profile.emptyWeight, profile) });
             }
 
-            choices.push({ type: 'rock', weight: hardSectionStreak >= 2 ? 30 : 24 });
-            choices.push({ type: 'zombie', weight: hardSectionStreak >= 2 ? 30 : 24 });
-            choices.push({ type: 'trafficLight', weight: hardSectionStreak >= 1 ? 8 : 16 });
-            choices.push({
-                type: 'spaceship',
-                weight: sectionsSinceSpaceship >= 8 ? 16 : sectionsSinceSpaceship >= 5 ? 8 : 3
-            });
+            choices.push({ type: 'rock', weight: tuneEncounterWeight('rock', profile.rockWeight + (hardSectionStreak >= 1 ? 3 : 0), profile) });
+            choices.push({ type: 'zombie', weight: tuneEncounterWeight('zombie', profile.zombieWeight + (hardSectionStreak >= 1 ? 3 : 0), profile) });
+            choices.push({ type: 'trafficLight', weight: tuneEncounterWeight('trafficLight', profile.lightWeight - (hardSectionStreak >= 2 ? 5 : 0), profile) });
+            choices.push({ type: 'spaceship', weight: tuneEncounterWeight('spaceship', profile.spaceshipWeight, profile) });
+            if (profile.comboWeight > 0) {
+                choices.push({ type: 'combo', weight: tuneEncounterWeight('combo', profile.comboWeight, profile) });
+            }
 
             return weightedPick(choices);
         }
@@ -852,6 +1051,27 @@
 
             if (type === 'spaceship') {
                 spawnQueues.spaceship.push(findSpawnZNearSection(sectionCenterZ, 6));
+                return;
+            }
+
+            if (type === 'combo') {
+                const profile = getDifficultyProfile();
+                const comboRoll = Math.random();
+
+                if (profile.tier >= 2 && comboRoll < 0.34) {
+                    spawnQueues.rock.push(findSpawnZNearSection(sectionCenterZ + THREE.MathUtils.randFloat(-7, -1), rockSafeBuffer));
+                    spawnQueues.zombie.push(findSpawnZNearSection(sectionCenterZ + THREE.MathUtils.randFloat(5, 11), 7));
+                    return;
+                }
+
+                if (comboRoll < 0.67) {
+                    spawnQueues.trafficLight.push(findSpawnZNearSection(sectionCenterZ - THREE.MathUtils.randFloat(10, 16), gapSafeBuffer));
+                    spawnQueues.zombie.push(findSpawnZNearSection(sectionCenterZ + THREE.MathUtils.randFloat(-5, 2), 7));
+                    return;
+                }
+
+                spawnQueues.trafficLight.push(findSpawnZNearSection(sectionCenterZ - THREE.MathUtils.randFloat(11, 17), gapSafeBuffer));
+                spawnQueues.rock.push(findSpawnZNearSection(sectionCenterZ + THREE.MathUtils.randFloat(-5, 2), rockSafeBuffer));
             }
         }
 
@@ -860,6 +1080,7 @@
             const sectionCenterZ = nextSectionCenterZ;
             nextSectionCenterZ -= sectionLength;
             queueEncounter(type, sectionCenterZ);
+            rememberEncounterType(type);
 
             if (type === 'empty') {
                 emptySectionStreak += 1;
@@ -867,7 +1088,9 @@
                 emptySectionStreak = 0;
             }
 
-            if (type === 'trafficLight') {
+            if (type === 'combo') {
+                hardSectionStreak += 2;
+            } else if (type === 'trafficLight' || type === 'rock' || type === 'zombie') {
                 hardSectionStreak += 1;
             } else if (type === 'empty') {
                 hardSectionStreak = 0;
@@ -900,6 +1123,7 @@
         }
 
         function setTrafficLightState(light, isRed) {
+            const profile = getDifficultyProfile();
             light.isRed = isRed;
             light.sprite.material.map = isRed ? trafficLightTextures.red : trafficLightTextures.green;
             light.sprite.material.needsUpdate = true;
@@ -907,7 +1131,9 @@
             light.stopLine.material.emissive.set(isRed ? 0x661515 : 0x115538);
             light.glow.color.set(isRed ? 0xff4635 : 0x56ffd0);
             light.glow.intensity = isRed ? 2.4 : 1.3;
-            light.switchTimer = THREE.MathUtils.randFloat(isRed ? 2.6 : 3.5, isRed ? 4.6 : 6.5);
+            light.switchTimer = isRed
+                ? THREE.MathUtils.randFloat(profile.redLightMin, profile.redLightMax)
+                : THREE.MathUtils.randFloat(profile.greenLightMin, profile.greenLightMax);
             light.triggered = false;
         }
 
@@ -969,6 +1195,36 @@
                     segment.group.position.z = farthestAhead - roadLength;
                     farthestAhead = segment.group.position.z;
                     buildRoadSegment(segment, shouldCreateGap());
+                }
+            });
+        }
+
+        function keepHazardsOffGaps() {
+            trafficLights.forEach((light) => {
+                const roadInfo = getRoadSegmentInfoAtZ(light.z);
+                if (roadInfo && !isRoadPresentAt(light.z, gapSafeBuffer)) {
+                    recycleTrafficLight(light);
+                }
+            });
+
+            zombies.forEach((zombie) => {
+                const roadInfo = getRoadSegmentInfoAtZ(zombie.z);
+                if (zombie.active && roadInfo && !isRoadPresentAt(zombie.z, 7)) {
+                    recycleZombie(zombie);
+                }
+            });
+
+            rocks.forEach((rock) => {
+                const roadInfo = getRoadSegmentInfoAtZ(rock.z);
+                if (rock.active && roadInfo && !isRoadPresentAt(rock.z, rockSafeBuffer)) {
+                    recycleRock(rock);
+                }
+            });
+
+            spaceshipCollectors.forEach((collector) => {
+                const roadInfo = getRoadSegmentInfoAtZ(collector.z);
+                if (collector.active && roadInfo && !isRoadPresentAt(collector.z, 6)) {
+                    recycleSpaceshipCollector(collector);
                 }
             });
         }
@@ -1412,11 +1668,12 @@
                 active: true,
                 z: zPosition,
                 baseX,
-                moving: Math.random() < movingZombieChance,
-                moveRange: THREE.MathUtils.randFloat(movingZombieRangeMin, movingZombieRangeMax),
-                moveSpeed: THREE.MathUtils.randFloat(movingZombieSpeedMin, movingZombieSpeedMax),
+                moving: false,
+                moveRange: movingZombieRangeMin,
+                moveSpeed: movingZombieSpeedMin,
                 movePhase: Math.random() * Math.PI * 2
             };
+            applyZombieDifficulty(zombie);
             zombies.push(zombie);
             return zombie;
         }
@@ -1431,10 +1688,7 @@
             zombie.group.position.set(zombie.baseX, 0.85, zombie.z);
             zombie.active = true;
             zombie.group.visible = true;
-            zombie.moving = Math.random() < movingZombieChance;
-            zombie.moveRange = THREE.MathUtils.randFloat(movingZombieRangeMin, movingZombieRangeMax);
-            zombie.moveSpeed = THREE.MathUtils.randFloat(movingZombieSpeedMin, movingZombieSpeedMax);
-            zombie.movePhase = Math.random() * Math.PI * 2;
+            applyZombieDifficulty(zombie);
         }
 
         function updateZombies(delta) {
@@ -1698,6 +1952,17 @@
             updateUI();
             previousCarZ = ball.position.z;
 
+            const distanceSpeedBonus = Math.min(
+                maxDistanceSpeedBoost,
+                Math.floor(currentDistance / distanceSpeedStep) * distanceSpeedBoost
+            );
+            const distanceAccelerationBonus = Math.min(
+                maxDistanceAccelerationBoost,
+                Math.floor(currentDistance / distanceSpeedStep) * distanceAccelerationBoost
+            );
+            const baseSpeedCap = maxForwardSpeed + distanceSpeedBonus;
+            const baseAcceleration = acceleration + distanceAccelerationBonus;
+
             if (shieldTimer > 0) {
                 shieldTimer = Math.max(0, shieldTimer - delta);
                 if (shieldTimer > 0) {
@@ -1719,12 +1984,12 @@
                     : spaceshipCruiseSpeed;
                 currentSpeed = Math.min(shieldTargetSpeed, currentSpeed + spaceshipAcceleration * delta);
             } else if (keys['ArrowUp']) {
-                currentSpeed = Math.min(maxForwardSpeed, currentSpeed + acceleration * delta);
+                currentSpeed = Math.min(baseSpeedCap, currentSpeed + baseAcceleration * delta);
             } else {
                 currentSpeed = Math.max(0, currentSpeed - coastingDrag * delta);
             }
 
-            const speedCap = shieldTimer > 0 ? spaceshipCruiseSpeed : maxForwardSpeed;
+            const speedCap = shieldTimer > 0 ? spaceshipCruiseSpeed : baseSpeedCap;
             currentSpeed = THREE.MathUtils.clamp(currentSpeed, 0, speedCap);
 
             if (jumpQueued && isGrounded) {
@@ -1739,7 +2004,7 @@
             const steeringInput = (keys['ArrowRight'] ? 1 : 0) - (keys['ArrowLeft'] ? 1 : 0);
             steeringAmount += (steeringInput - steeringAmount) * Math.min(1, steeringResponse * delta);
 
-            const speedRatio = THREE.MathUtils.clamp(Math.abs(currentSpeed) / maxForwardSpeed, 0, 1);
+            const speedRatio = THREE.MathUtils.clamp(Math.abs(currentSpeed) / speedCap, 0, 1);
             const steeringGrip = THREE.MathUtils.lerp(0.3, 1, speedRatio);
             const targetYaw = steeringAmount * 0.22;
             carHeading += (targetYaw - carHeading) * Math.min(1, steeringSpeed * 3.2 * delta);
@@ -1757,6 +2022,7 @@
             ball.position.x = THREE.MathUtils.clamp(ball.position.x, -(roadWidth / 2 - 2.8), roadWidth / 2 - 2.8);
 
             updateRoadSegments();
+            keepHazardsOffGaps();
 
             const supportHeight = getTrackSupportHeight();
             if (supportHeight !== null && ball.position.y <= supportHeight + carRideHeight && verticalVelocity <= 0) {
